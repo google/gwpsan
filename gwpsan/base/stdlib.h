@@ -93,7 +93,7 @@ SAN_ALLOW_FUNCTION(pthread_self);
 
 // TODO(elver): Review if below use from signals handlers is safe.
 //
-// Can be used in signal handler by msan by calling
+// Used from signal handlers by SignalListenerBase::Forward() and by
 // BreakManager::CallbackDisable() and CallbackEnable().
 SAN_ALLOW_FUNCTION(sigaddset);
 SAN_ALLOW_FUNCTION(sigdelset);

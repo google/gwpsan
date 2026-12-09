@@ -359,9 +359,9 @@ void BreakManager::DispatchCallback(const siginfo_t& siginfo, ucontext_t& uctx,
                                     const Breakpoint::Info* bpinfo) {
   // Disable the restraint breakpoint early to prevent recursive breakpoint
   // hits when we execute the same code the restraint is set to.
-  // The recursion is not happening in the production msan build because we
-  // internalize all our code (see the objcopy trickery in msan/BUILD).
-  // But it still can happen in msan tests and there does not seem to be
+  // The recursion is not happening in the production unified build because we
+  // internalize all our code (see the objcopy trickery in unified/BUILD).
+  // But it still can happen in unit tests and there does not seem to be
   // an easy way to do similar internalization for the test.
   // Potentially this may slightly slow down execution because instead of
   // a single breakpoint modification syscall at the end we now do 2 syscalls
