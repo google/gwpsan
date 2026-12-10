@@ -98,8 +98,6 @@ bool InitFlags() {
       "Enable use-after-return detection."},
     {&flags.uar_check_every_nth_thread, "uar_check_every_nth_thread",
       "Check every n-th thread."},
-    {&flags.lmsan, "lmsan",
-      "Enable light-weight uninitialized value detection."},
     {&flags.sample_interval_usec, "sample_interval_usec",
       "Sample interval in microseconds."},
     {&flags.sample_after_fork, "sample_after_fork",
@@ -111,8 +109,6 @@ bool InitFlags() {
       "Check arguments of mem/str* functions."},
     {&flags.check_syscalls, "check_syscalls",
       "Check arguments of known system calls."},
-    {&flags.check_malloc, "check_malloc",
-      "Analyze malloc calls."},
     {&flags.dump, "dump",
       "=metadata: dump sanitizer metadata in the binary and exit.\n"
       "=instructions: decode all instructions in the binary and dump"

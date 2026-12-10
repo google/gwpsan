@@ -40,7 +40,6 @@ gwpsan_library(
         ":tool",
         "//gwpsan/base",
         "//gwpsan/core",
-        "//gwpsan/lmsan",
         "//gwpsan/tsan",
         "//gwpsan/uar",
     ],
@@ -58,7 +57,6 @@ genrule(
         "//gwpsan/core:core_output",
         "//gwpsan/import:builtins_output",
         "//gwpsan/import:drdecode",
-        "//gwpsan/lmsan:lmsan_output",
         "//gwpsan/tsan:tsan_output",
         "//gwpsan/uar:uar_output",
     ],
@@ -82,7 +80,6 @@ genrule(
           # Ensure to list dependencies with roots of the dependency graph
           # first. Some linkers only retain symbols if their usage precedes
           # their definition on the input list.
-          " $(location //gwpsan/lmsan:lmsan_output)" +
           " $(location //gwpsan/tsan:tsan_output)" +
           " $(location //gwpsan/core:core_output)" +
           " $$(ls -1 $(locations //gwpsan/import:drdecode) | grep '\\.a$$')" +

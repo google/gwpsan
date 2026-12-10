@@ -224,13 +224,11 @@ BreakManager::Config UnifiedTool::GetBreakManagerConfig() {
 bool UnifiedTool::OnTimer() {
   if (current_tool_)
     return false;
-  resume_thread_ = kNoThread;
   peek_instructions_ = GetFlags().peek_instructions;
   return true;
 }
 
 bool UnifiedTool::OnBreak(const Breakpoint::Info& bpinfo, uptr hit_count) {
-  resume_thread_ = kNoThread;
   return current_tool_;
 }
 
@@ -259,48 +257,16 @@ uptr UnifiedTool::OnEmulate(const CPUContext& ctx) {
            tool.get() == throttled;
   };
   const uptr start_pc = ctx.reg(kPC).val;
-  if (resume_pc_ == start_pc && resume_thread_ == CurrentThread()) {
-    if (malloc_size_) {
-      // We resumed on return from a malloc.
-      // Now we have both requested size and return value.
-      uptr ptr = ctx.reg(kResultReg).val;
-      SAN_LOG("intercepted malloc(%zu)=0x%zx uninit=%d", malloc_size_, ptr,
-              malloc_uninit_);
-      for (auto& tool : tools_)
-        tool->OnMalloc(ctx, ptr, malloc_size_, malloc_uninit_);
-    }
-  }
-  resume_pc_ = 0;
-  resume_thread_ = kNoThread;
-  malloc_size_ = 0;
   for (; peek_instructions_; peek_instructions_--) {
     if (SAN_WARN(emulate_seq != emulate_seq_))
       return 0;
     metric_insns_checked.LossyAdd(1);
+    uptr skip_pc = 0;
     const uptr current_pc = emulated_ctx->reg(kPC).val;
     cb->Reset(current_pc);
     if (GetFlags().check_mem_funcs &&
         IsMemAccessFunc(*emulated_ctx, cb->accesses()))
-      resume_pc_ = emulated_ctx->ReturnPC();
-    uptr malloc_size = 0;
-    bool malloc_uninit = false;
-    if (GetFlags().check_malloc &&
-        IsMallocPC(*emulated_ctx, malloc_size, malloc_uninit)) {
-      // For malloc we need precise context at both malloc start and return
-      // to intercept both size argument and return value. So first we request
-      // stop at the function start, and then when we are at the function
-      // start we request stop on return from the malloc.
-      // Alternatively we could intercept only return reliably and then
-      // use malloc_usable_size() to obtain the (rounded up) size.
-      // It's unclear what is better. With malloc_usable_size() we would
-      // get only rounded up size, not the actual size user asked for.
-      resume_pc_ = current_pc;
-      if (current_pc == start_pc) {
-        resume_pc_ = emulated_ctx->ReturnPC();
-        malloc_size_ = malloc_size;
-        malloc_uninit_ = malloc_uninit;
-      }
-    }
+      skip_pc = emulated_ctx->ReturnPC();
     for (auto& tool : tools_) {
       if (filter(tool))
         continue;
@@ -349,10 +315,8 @@ uptr UnifiedTool::OnEmulate(const CPUContext& ctx) {
     }
     if (current_tool_)
       return 0;
-    if (resume_pc_) {
-      resume_thread_ = CurrentThread();
-      return resume_pc_;
-    }
+    if (skip_pc)
+      return skip_pc;
   }
   return 0;
 }
@@ -360,12 +324,6 @@ uptr UnifiedTool::OnEmulate(const CPUContext& ctx) {
 void UnifiedTool::OnThreadExit() {
   for (auto& tool : tools_)
     tool->OnThreadExit();
-}
-
-UnifiedTool::ThreadID UnifiedTool::CurrentThread() {
-  // A cheaper than GetTid way to get thread id.
-  static SAN_THREAD_LOCAL const bool id = false;
-  return &id;
 }
 
 }  // namespace gwpsan

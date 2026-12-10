@@ -44,15 +44,12 @@ struct Flags {
   // UAR tool
   bool uar = false;
   uptr uar_check_every_nth_thread = 1;
-  // LMSan tool
-  bool lmsan = false;
   // Unified tool
   uptr sample_interval_usec = 0;
   bool sample_after_fork = true;
   uptr peek_instructions = 20;
   bool check_mem_funcs = true;
   bool check_syscalls = true;
-  bool check_malloc = false;
   const char* dump = nullptr;
 };
 

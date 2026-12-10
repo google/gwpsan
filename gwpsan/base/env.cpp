@@ -58,12 +58,6 @@ class SignalHandler final
 // It may also cause issues with sandboxes (however if perf_event_open
 // is not permitted, then it does not matter).
 //
-// LMSan may need a NonFailingMemcpy() that does not trigger our breakpoints.
-// But somehow it's not a problem so far. If this becomes a problem,
-// we can either handle such breakpoints specially in the BreakManager,
-// or switch breakpoints to write-only while handling signals
-// (though, this may be expensive), or switch back to process_vm_readv/writev.
-//
 // Note: we need to disable sanitizer instrumentation because the function
 // must not do calls and because sanitizer instrumentation will try to access
 // shadow of shadow while we are emulating sanitizer shadow accesses.

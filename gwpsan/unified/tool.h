@@ -50,9 +50,6 @@ class Tool {
     return false;
   }
 
-  virtual void OnMalloc(const CPUContext& ctx, uptr ptr, uptr size,
-                        bool uninit) {}
-
   virtual void OnThreadExit() {}
 
   virtual ~Tool() = default;
@@ -88,10 +85,8 @@ struct ToolDesc {
 
 extern const ToolDesc kTsanTool;
 extern const ToolDesc kUarTool;
-extern const ToolDesc kLmsanTool;
 
-inline constexpr const ToolDesc* kAllTools[] = {&kTsanTool, &kUarTool,
-                                                &kLmsanTool};
+inline constexpr const ToolDesc* kAllTools[] = {&kTsanTool, &kUarTool};
 inline constexpr uptr kToolCount = SAN_ARRAY_SIZE(kAllTools);
 
 }  // namespace gwpsan SAN_LOCAL

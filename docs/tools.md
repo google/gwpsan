@@ -52,10 +52,3 @@ In a nutshell, it stops a thread at a memory access, arms a hardware watchpoint
 for the address of the memory access, and pauses the thread for a bit. If the
 watchpoint fires in another thread, we caught a data race. Compiler-based
 metadata is used to filter out atomic accesses.
-
-## LMSan: Use-of-uninitialized memory detector
-
-[Source](https://github.com/google/gwpsan/blob/main/gwpsan/lmsan/lmsan.cpp)
-
-*LMSan (Lightweight Memory Sanitizer)* detects uses of uninitialized memory.
-*Currently experimental and not yet ready for use.*

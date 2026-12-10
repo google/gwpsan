@@ -17,7 +17,6 @@
 
 #include <linux/filter.h>
 #include <linux/seccomp.h>
-#include <stdlib.h>
 #include <string.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
@@ -40,16 +39,11 @@ DECLARE_METRIC(tsan_data_races);
 
 // Enable all tools at once.
 const char* DefaultFlags() {
-  return "check_malloc:peek_instructions=100:tsan:lmsan:uar";
+  return "tsan:uar";
 }
 
 namespace {
 alignas(64) volatile u64 test_data;
-
-template <typename Arg>
-SAN_NOINLINE SAN_OPTNONE void TestSink(Arg v) {
-  SAN_BARRIER();
-}
 
 SAN_NOINLINE void TestAccessWrite() {
   test_data = 42;
@@ -137,49 +131,6 @@ TEST(UnifiedTool, Seccomp) {
 
   EXPECT_DEATH(seccomp_and_exec(),
                "detected incompatible binary: seccomp filter is enabled");
-}
-
-SAN_NOINLINE SAN_OPTNONE void UseOfHeapUninit() {
-  constexpr uptr kSize = 64;
-  volatile void* volatile p = malloc(kSize);
-  TestSink(memchr(const_cast<void*>(p), 0xe1, kSize));
-  free(const_cast<void*>(p));
-}
-
-TEST(UnifiedTool, LMSanHeap) {
-  if (GWPSAN_UNKNOWN_ALLOC_ABI)
-    GTEST_SKIP() << "Unknown allocator ABI";
-  if (GWPSAN_INSTRUMENTED_MSAN)
-    GTEST_SKIP() << "MSan will detect uninits ahead of us";
-  // Note: memchr symbol may look like __memchr_avx2/sse2, or due to other
-  // trickery may not even be symbolizable.
-  ExpectReport(UseOfHeapUninit, R"([[MARKER]]
-WARNING: GWPSan: use-of-uninit in [[ANY]] (pid=[[NUM]])
-    #0: [[MODULE]] [[ANY]]
-    [[SKIP-LINES]]
-    #[[NUM]]: [[MODULE]] main
-[[MARKER]])");
-}
-
-SAN_NOINLINE void UseOfStackUninit() {
-  constexpr uptr kSize = 64;
-  volatile char buf[kSize];
-  (void)write(-1, const_cast<char*>(buf), sizeof(buf));
-}
-
-TEST(UnifiedTool, LMSanStack) {
-  if (GWPSAN_INSTRUMENTED_MSAN)
-    GTEST_SKIP() << "MSan will detect uninits ahead of us";
-  if (GWPSAN_INSTRUMENTED_ASAN)
-    GTEST_SKIP() << "ASan uses fake stack which we won't spray";
-  // Note: In some cases, "write" will be symbolized as "__write" or
-  // "__llvm_libc_google3::write()", since one is an alias to the other.
-  ExpectReport(UseOfStackUninit, R"([[MARKER]]
-WARNING: GWPSan: use-of-uninit in .*write.* (pid=[[NUM]])
-    #0: [[MODULE]] .*write.*
-    [[SKIP-LINES]]
-    #[[NUM]]: [[MODULE]] main
-[[MARKER]])");
 }
 
 TEST(UnifiedTool, ForkAndRace) {

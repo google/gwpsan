@@ -38,10 +38,6 @@ class UnifiedTool final : protected BreakManager::Callback {
   static BreakManager::Config GetBreakManagerConfig();
 
  private:
-  using ThreadID = const void*;
-  static constexpr ThreadID kNoThread = nullptr;
-  static ThreadID CurrentThread();
-
   bool OnTimer() override;
   bool OnBreak(const Breakpoint::Info& bpinfo, uptr hit_count) override;
   uptr OnEmulate(const CPUContext& ctx) override;
@@ -57,15 +53,8 @@ class UnifiedTool final : protected BreakManager::Callback {
   // (e.g. tsan stalls). This tool will be skipped during the next timer
   // sample to achieve some notion of fairness between tools.
   Tool* throttled_tool_ = nullptr;
-  // Use to "resume" emulation after we returned non-0 PC from OnEmulate.
-  // When we get the next OnEmulate we can check that we received it
-  // on the expected thread/pc.
-  uptr resume_pc_ = 0;
-  ThreadID resume_thread_ = kNoThread;
   uptr peek_instructions_ = 0;
   uptr emulate_seq_ = 0;
-  uptr malloc_size_ = 0;
-  bool malloc_uninit_ = false;
 };
 
 }  // namespace gwpsan SAN_LOCAL

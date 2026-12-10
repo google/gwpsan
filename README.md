@@ -113,14 +113,12 @@ The following [tools](docs/tools.md) are available:
     Enabled/disabled with `GWPSAN_OPTIONS=tsan=0/1`.
 -   `uar` detects use-after-return bugs. Enabled/disabled with
     `GWPSAN_OPTIONS=uar=0/1`.
--   `lmsan` detects uses of uninit values (experimental). Enabled/disabled with
-    `GWPSAN_OPTIONS=lmsan=0/1`.
 
 For example, to enable all tools:
 
 ```
 # Sample once per second, crash on detected errors, and enable all tools:
-export GWPSAN_OPTIONS=sample_interval_usec=1000000:halt_on_error:tsan:uar:lmsan
+export GWPSAN_OPTIONS=sample_interval_usec=1000000:halt_on_error:tsan:uar
 ```
 
 ## Testing
