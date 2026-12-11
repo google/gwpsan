@@ -54,21 +54,19 @@ class Breakpoint {
   // (echo -n 0 | sudo tee /proc/sys/kernel/perf_event_paranoid),
   // or CAP_PERFMON or CAP_SYS_ADMIN, additionally LSMs can prohibit this.
   static constexpr Mode kModeEnableKernel = 1 << 1;
-  // Require breaking on memory accesses in the kernel.
-  static constexpr Mode kModeRequireKernel = 1 << 2;
 
   // Init breakpoint subsystem.
   // Must be called once before any breakpoints are initialized.
   static bool Init();
-  // Says if the specified kModeRequire* modes are supported.
-  static bool Supported(Breakpoint::Mode mode);
+  // Says if kernel breakpoints are supported.
+  static bool KernelSupported();
 
   Breakpoint();
   ~Breakpoint();
 
   // Init() is a delayed ctor and must be called before Enable(). If `force` is
-  // true, will reinitialize even if already initialized.  Returns false if the
-  // specified mode is not supported by the kernel.
+  // true, will reinitialize even if already initialized. Returns false if
+  // perf_event_open fails.
   bool Init(Mode mode, bool force = false);
 
   // Returns true if initialized.

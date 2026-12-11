@@ -262,8 +262,9 @@ TEST_F(BreakManagerTest, Unwatch) {
 TEST_F(BreakManagerTest, UnwindInstructionFails) {
   if (!GWPSAN_X64)
     GTEST_SKIP() << "test does not make sense on !x86";
-  if (!ResetBreakManager(Breakpoint::kModeRequireKernel))
+  if (!Breakpoint::KernelSupported())
     GTEST_SKIP() << "kernel breakpoints are not supported";
+  ASSERT_TRUE(ResetBreakManager(Breakpoint::kModeEnableKernel));
   struct timespec tp;
   auto* bp = mgr()->Watch({Breakpoint::Type::kReadWrite, &tp, ByteSize(1)});
 

@@ -206,8 +206,9 @@ TEST_F(BreakpointTest, NoKernel) {
 TEST_F(BreakpointTest, Kernel) {
   if (GWPSAN_ARM64)
     GTEST_SKIP() << "broken on arm64";
-  if (!bps_[1].Init(Breakpoint::kModeRequireKernel))
+  if (!Breakpoint::KernelSupported())
     GTEST_SKIP() << "perf_event_open does not support kernel";
+  ASSERT_TRUE(bps_[1].Init(Breakpoint::kModeEnableKernel));
   struct stat buf;
   ASSERT_TRUE(!!bps_[1].Enable(
       {Breakpoint::Type::kReadWrite, &buf.st_mode, Sizeof(buf.st_mode)}));

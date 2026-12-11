@@ -46,8 +46,7 @@ perf_event_attr_v7 AttrInit(uptr ctx, Breakpoint::Mode mode,
   mattr.set_sigtrap();
   mattr.sig_data = ctx;
   attr.size = sizeof(mattr);
-  attr.exclude_kernel = !(
-      mode & (Breakpoint::kModeEnableKernel | Breakpoint::kModeRequireKernel));
+  attr.exclude_kernel = !(mode & Breakpoint::kModeEnableKernel);
   attr.exclude_hv = 1;
   // Breakpoints always have precise IP, so precise_ip>1 is not needed
   // (setting precise_ip=3 fails on some CPUs even for breakpoints).
@@ -99,10 +98,8 @@ SAN_NOINLINE Result<int> PerfEventOpen(uptr ctx, Breakpoint::Mode mode) {
 }
 
 bool inited;
-// List of environment-supported modes.
-Breakpoint::Mode supported_modes;
-// List of all "require" modes.
-constexpr Breakpoint::Mode kRequireModes = Breakpoint::kModeRequireKernel;
+// List of optional environment-supported modes.
+bool kernel_supported;
 }  // namespace
 
 bool Breakpoint::Init() {
@@ -117,22 +114,21 @@ bool Breakpoint::Init() {
   // TODO(dvyukov, elver): kernel breakpoints can be created on Arm64,
   // but they don't actually fire.
   if (!GWPSAN_ARM64) {
-    fd = PerfEventOpen(0, kModeRequireKernel);
+    fd = PerfEventOpen(0, kModeEnableKernel);
     if (!!fd) {
       sys_close(fd.val());
-      supported_modes |= kModeRequireKernel;
+      kernel_supported = true;
     }
   }
 
   SAN_LOG("breakpoint support:%s",
-          supported_modes & kModeRequireKernel ? " kernel" : "");
+          kernel_supported ? " kernel" : "");
   return true;
 }
 
-bool Breakpoint::Supported(Breakpoint::Mode mode) {
+bool Breakpoint::KernelSupported() {
   SAN_CHECK(inited);
-  SAN_CHECK_EQ(mode & ~kRequireModes, 0);
-  return (mode & supported_modes) == mode;
+  return kernel_supported;
 }
 
 Breakpoint::Breakpoint() {}
@@ -145,12 +141,7 @@ bool Breakpoint::Init(Mode mode, bool force) {
   SAN_CHECK(inited);
   if (!force)
     SAN_CHECK(!Inited());
-  Mode required = mode & kRequireModes;
-  if ((required & supported_modes) != required)
-    return false;
-  if (mode & kModeRequireKernel)
-    mode |= kModeEnableKernel;
-  else if ((supported_modes & kModeRequireKernel) == 0)
+  if (!kernel_supported)
     mode &= ~kModeEnableKernel;
   mode_ = mode;
   fd_ = PerfEventOpen(0, mode_);
