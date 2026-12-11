@@ -21,9 +21,7 @@
 #include "gwpsan/core/arch.h"
 #include "gwpsan/core/env.h"
 #include "gwpsan/core/instruction.h"
-#include "gwpsan/core/meta.h"
 #include "gwpsan/core/operation.h"
-#include "gwpsan/core/origin.h"
 #include "gwpsan/core/regset.h"
 
 namespace gwpsan {
@@ -33,12 +31,6 @@ void CPUContext::Execute(Env& env, InstrSequence& seq) {
   const uptr num_instr = seq.GetSequenceSize();
   for (uptr i = 0; i < num_instr && !env.exception_raised(); i++) {
     const Instr& instr = seq.GetInstr(i);
-    if (i == 0 && env.uninit_tracking()) {
-      auto origin = new InstructionOrigin(*this, seq.GetByteSize());
-      env.set_current_instruction(origin);
-      for (auto& reg : regs_)
-        reg.meta.Chain(origin);
-    }
     if (Execute(env, instr)) {
       auto* dst = dyn_cast<RegArg>(instr.dst());
       updated_pc |= dst && dst->reg() == kPC;
@@ -46,22 +38,15 @@ void CPUContext::Execute(Env& env, InstrSequence& seq) {
   }
   if (!updated_pc && !env.exception_raised())
     regs_[kPC].val += seq.GetByteSize();
-  env.set_current_instruction(nullptr);
+  env.reset_exception();
 }
 
 bool CPUContext::Execute(Env& env, const Instr& instr) {
-  if (!EvalPredicate(env, instr.pred())) {
+  if (!EvalPredicate(instr.pred())) {
     SAN_LOG("skipped (predicate): %s", &instr.Dump());
     return false;
   }
   SAN_LOG("executing: %s", &instr.Dump());
-
-  if (env.uninit_tracking()) {
-    for (auto reg : instr.uses()) {
-      if (auto* origin = regs_[reg].meta.Simplest(Origin::Type::kUninit))
-        env.ReportUninit(*this, origin, reg, 0);
-    }
-  }
 
   OpArgs src;
   for (uptr i = 0; i < src.size(); i++) {
@@ -80,26 +65,18 @@ bool CPUContext::Execute(Env& env, const Instr& instr) {
   if (env.exception_raised())
     return false;
   res = OpAnd(res, Bitmask(instr.dst()->size()));
-  if (env.uninit_tracking())
-    res.meta.Chain(new OpOrigin(instr.op(), res.val, src));
   if (log_enabled) {
     LogBuf args;
     for (uptr i = 0; i < instr.op().ArgCount(); i++)
-      args.Append("%s0x%zx[%zx]", i ? ", " : "", src[i].val,
-                  src[i].meta.shadow());
-    SAN_LOG("result: (%s) -> 0x%zx[%zx]", &args, res.val, res.meta.shadow());
+      args.Append("%s0x%zx", i ? ", " : "", src[i].val);
+    SAN_LOG("result: (%s) -> 0x%zx", &args, res.val);
   }
-  instr.dst()->Store(env, *this, res);
-  UpdateFlags(env, instr, res, src);
+  const bool undef = instr.op() == OpMove &&
+                     instr.src(0)->Equals<RegArg>(RegArg(kUNDEF));
+  instr.dst()->Store(env, *this, res, undef);
+  UpdateFlags(instr, res, src);
 
   undefined_regs_ |= instr.undef();
-  if (env.uninit_tracking()) {
-    uninit_regs_ |= instr.uninit();
-    for (auto reg : instr.init())
-      regs_[reg].meta = Meta();
-    for (auto reg : instr.uninit())
-      regs_[reg].meta = Meta(new UndefinedResultOrigin(*this, reg));
-  }
   return true;
 }
 
@@ -137,17 +114,10 @@ Word CPUContext::ExecuteOp(Env& env, const Instr& instr, const OpArgs& src) {
 Word CPUContext::ExecuteIndexRegister(Env& env, const Instr& instr,
                                       const OpArgs& src) {
   if (src[1].val >= kVectorRegWords * sizeof(uptr))
-    return Word{0, Meta::Blend(src[1].meta)};
+    return {};
   RegArg tmp(*dyn_cast<RegArg>(instr.src(0)));
   tmp.AdvanceBy(ByteSize(src[1].val));
-  Word val = tmp.Eval(env, *this);
-  if (env.uninit_tracking() && !val.meta && src[1].meta) {
-    val.meta = Meta::Blend(src[1].meta);
-    // Need some way to mark that this is not direct data taint.
-    // Not exactly memory load via tainted address, but similar.
-    val.meta.Chain(new MemLoadOrigin(src[1].val, val.val, true));
-  }
-  return val;
+  return tmp.Eval(env, *this);
 }
 
 #if GWPSAN_X64
@@ -160,18 +130,16 @@ void CPUContext::ExecuteZeroVectorRegisters(const OpArgs& src) {
 }
 #endif
 
-void CPUContext::UpdateFlags(Env& env, const Instr& instr, const Word& res,
+void CPUContext::UpdateFlags(const Instr& instr, const Word& res,
                              const OpArgs& src) {
   Instr::Flags flags = instr.flags();
   auto& reg = regs_[flags.temp ? kTEMPFLAGS : kFLAGS];
   // First, compute any computed flags in op-specific way.
   // Note: this can change the flags object.
-  uptr untainted = 0;
   if (flags.compute) {
-    uptr computed = instr.op().ComputeFlags(instr, flags, untainted, res, src);
+    uptr computed = instr.op().ComputeFlags(instr, flags, res, src);
     flags.CheckValid();
     SAN_CHECK_EQ(computed & ~flags.compute, 0);
-    SAN_CHECK_EQ(untainted & ~flags.compute, 0);
     reg.val = (reg.val & ~flags.compute) | computed;
   }
   // Then, set/reset flags.
@@ -179,23 +147,6 @@ void CPUContext::UpdateFlags(Env& env, const Instr& instr, const Word& res,
   reg.val |= flags.set;
   reg.val &= ~(flags.reset | flags.undefined);
   undefined_flags_ |= flags.undefined;
-
-  // Lastly, set/reset meta bits.
-  // Any flags set to const values are initialized/untainted.
-  // Currently we use a simplistic model: any computed flags are uninit/tainted
-  // if the instruction result is uninit/tainted.
-  if (env.uninit_tracking()) {
-    untainted |= flags.set | flags.reset;
-    if (!res.meta)
-      untainted |= flags.compute;
-    reg.meta.Reset(untainted);
-    uptr tainted = flags.compute & ~untainted;
-    if (tainted && res.meta)
-      reg.meta.Set(tainted, res.meta.Simplest(Origin::Type::kAny));
-    if (flags.undefined)
-      reg.meta.Set(flags.undefined,
-                   new OriginChain(new UndefinedResultOrigin(*this, kFLAGS)));
-  }
 }
 
 bool CPUContext::Synchronize(const CPUContext& real) {
@@ -213,16 +164,9 @@ bool CPUContext::Synchronize(const CPUContext& real) {
                       (real.regs_[kFLAGS].val & undefined_flags_);
   undefined_flags_ = 0;
   // We were not able to predict these registers, so copy from the real context.
-  for (auto reg : undefined_regs_) {
+  for (auto reg : undefined_regs_)
     regs_[reg].val = real.regs_[reg].val;
-    // If the register is also marked as uninit, then we already set its
-    // shadow/meta when it was marked as uninit and we want to preserve that
-    // shadow/meta (otherwise it will become initialized).
-    if (!uninit_regs_[reg])
-      regs_[reg].meta = real.regs_[reg].meta;
-  }
   undefined_regs_ = RegSet();
-  uninit_regs_ = RegSet();
   for (int i = kTEMP0; i <= kTEMPFLAGS; i++)
     regs_[i] = Word{};
   bool equal = true;
@@ -237,22 +181,8 @@ bool CPUContext::Synchronize(const CPUContext& real) {
   return equal;
 }
 
-bool CPUContext::EvalPredicate(Env& env, const Instr::Predicate& pred) const {
+bool CPUContext::EvalPredicate(const Instr::Predicate& pred) const {
   const Word& reg = regs_[pred.temp ? kTEMPFLAGS : kFLAGS];
-  if (env.uninit_tracking()) {
-    uptr uninit =
-        reg.meta.shadow() & (pred.set | pred.reset | pred.eq | pred.neq);
-    // TODO(dvyukov): instructions like CMOVcc probably shouldn't result in the
-    // report, but rather propagate uninitness.
-    // We probably need to propagate taint to the results of the instruction,
-    // then for branches it will reach PC and that will be reported.
-    if (uninit) {
-      Meta meta = reg.meta;
-      meta.Reset(~uninit);
-      if (auto* origin = meta.Simplest(Origin::Type::kUninit))
-        env.ReportUninit(*this, origin, kFLAGS, uninit);
-    }
-  }
   uptr flags = reg.val;
   bool res = true;
   if ((pred.set & flags) != pred.set)
@@ -266,14 +196,6 @@ bool CPUContext::EvalPredicate(Env& env, const Instr::Predicate& pred) const {
   if (pred.inverted)
     res = !res;
   return res;
-}
-
-bool CPUContext::Tainted() const {
-  for (int i = 0; i < kRegCount; i++) {
-    if (!IsTempReg(i) && regs_[i].meta)
-      return true;
-  }
-  return false;
 }
 
 void CPUContext::SetupCall(void (*fn)(void*), void* arg, void* stack,
@@ -308,8 +230,6 @@ LogBuf CPUContext::Dump() const {
     buf.Append("%s%s:%zx", delim, RegNames[i], reg.val);
     if (i == kFLAGS)
       buf.Append("(%s)", &DumpFlags(reg.val));
-    if (reg.meta)
-      buf.Append("[%zx]", reg.meta.shadow());
     delim = (++printed % 6) ? " " : "\n  ";
   }
   return buf;

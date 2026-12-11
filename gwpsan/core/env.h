@@ -20,7 +20,6 @@
 #include "gwpsan/base/units.h"
 #include "gwpsan/core/arch.h"
 #include "gwpsan/core/core_fwd.h"
-#include "gwpsan/core/meta.h"
 
 namespace gwpsan SAN_LOCAL {
 
@@ -32,15 +31,14 @@ class Env {
   static constexpr Mode kModeImmutable = 1 << 0;
   // Don't load from memory and return zeros.
   static constexpr Mode kModeZero = 1 << 1;
-  // Track uninitialized values and create origins in CPUContext.
-  static constexpr Mode kUninitTracking = 1 << 2;
 
   class Callback {
    public:
     virtual Word Load(Addr addr, ByteSize size, uptr val) {
       return {val};
     }
-    virtual void Store(Addr addr, ByteSize size, const Word& val) {}
+    virtual void Store(Addr addr, ByteSize size, const Word& val,
+                       bool undef = false) {}
     // If FilterAccess returns false, the real memory access won't be done
     // (loads return 0, stores are ignored).
     virtual bool FilterAccess(Addr addr, ByteSize size) {
@@ -48,8 +46,6 @@ class Env {
     }
     virtual void Syscall(uptr nr, Span<MemAccess> accesses) {}
     virtual void Exception() {}
-    virtual void ReportUninit(const CPUContext& ctx, const OriginChain* origin,
-                              RegIdx reg, uptr flags) {}
 
    protected:
     ~Callback() = default;
@@ -58,17 +54,11 @@ class Env {
   explicit Env(Mode mode, Callback* cb = nullptr);
 
   Word Load(Addr addr, ByteSize size);
-  void Store(Addr addr, ByteSize size, const Word& val);
+  void Store(Addr addr, ByteSize size, const Word& val, bool undef = false);
   void Syscall(uptr nr, Span<MemAccess> accesses);
   void Exception();
 
-  // Called on use of uninitialized value.
-  void ReportUninit(const CPUContext& ctx, const OriginChain* origin,
-                    RegIdx reg, uptr flags);
-
-  void set_current_instruction(Origin* origin) {
-    // Start of a new instruction execution.
-    current_instruction_ = origin;
+  void reset_exception() {
     exception_raised_ = false;
   }
 
@@ -76,14 +66,9 @@ class Env {
     return exception_raised_;
   }
 
-  bool uninit_tracking() const {
-    return mode_ & kUninitTracking;
-  }
-
  private:
   const Mode mode_;
   Callback* const cb_;
-  Origin* current_instruction_ = nullptr;
   bool exception_raised_ = false;
 
   Env(const Env&) = delete;

@@ -32,7 +32,6 @@
 #include "gwpsan/core/env.h"
 #include "gwpsan/core/flags.h"
 #include "gwpsan/core/known_functions.h"
-#include "gwpsan/core/meta.h"
 #include "gwpsan/core/semantic_metadata.h"
 #include "gwpsan/core/store_buffer.h"
 #include "gwpsan/unified/tool.h"
@@ -84,7 +83,7 @@ class EnvCallback final : public Env::Callback {
     return {val};
   }
 
-  void Store(Addr addr, ByteSize size, const Word& val) override {
+  void Store(Addr addr, ByteSize size, const Word& val, bool undef) override {
     buffer_.Store(addr, size, val.val);
     if (accesses_.size() < accesses_.capacity())
       accesses_.emplace_back(MemAccess{
@@ -233,9 +232,6 @@ bool UnifiedTool::OnBreak(const Breakpoint::Info& bpinfo, uptr hit_count) {
 }
 
 uptr UnifiedTool::OnEmulate(const CPUContext& ctx) {
-  // Since we don't enable uninit tracking, there should be no heap allocations.
-  // If we later need uninit tracking, we can create a HeapAllocatorLifetime
-  // here (we don't persist anything beyond this function).
   NoHeapAllocationsScope no_allocations;
   // These are too large for stack.
   // Note: in some cases we may recurse into this function (tsan)

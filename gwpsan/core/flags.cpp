@@ -73,9 +73,6 @@ bool InitFlags() {
       "Exit code to use with halt_on_error."},
     {&flags.abort_on_error, "abort_on_error",
       "All bugs detected are fatal and will cause abort() call."},
-    {&flags.origin_stacks, "origin_stacks",
-      "Capture and print stack traces for some origins."
-      " Currently this mode is intended for debugging only."},
     {&flags.must_init, "must_init",
        "Abort if the tool initialization fails."
        " Useful for running tests and catching initialization failures."},

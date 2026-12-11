@@ -32,8 +32,6 @@
 #include "gwpsan/core/flags.h"
 #include "gwpsan/core/instruction.h"
 #include "gwpsan/core/known_functions.h"
-#include "gwpsan/core/meta.h"
-#include "gwpsan/core/origin.h"
 
 namespace gwpsan {
 
@@ -60,8 +58,7 @@ Word OpCtx::RaiseException() {
 }
 
 uptr Operation::ComputeFlags(const Instr& instr, Instr::Flags& flags,
-                             uptr& untainted, const Word& res,
-                             const OpArgs& src) const {
+                             const Word& res, const OpArgs& src) const {
   uptr val = 0;
   uptr computed = 0;
   static_assert(kMaxInstrArgs == 3, "this function needs updating");
@@ -88,9 +85,6 @@ uptr Operation::ComputeFlags(const Instr& instr, Instr::Flags& flags,
   if (remain & kFlagZero) {
     if (res.val == 0)
       val |= kFlagZero;
-    // If the result has any non-0 initialized bits, the flag is initialized.
-    if (res.val & ~res.meta.shadow())
-      untainted |= kFlagZero;
   }
   if (remain & kFlagParity)
     if (!__builtin_parity(res.val & 0xff))
@@ -130,36 +124,15 @@ const Operation OpIndexRegister("IndexRegister", [](OpCtx& ctx,
 
 const Operation OpMove("Move", [](OpCtx& ctx, const Word& src) { return src; });
 
-namespace {
-Word AddCarry(const Word& src0, const Word& src1, bool carry0) {
-  // Start with bitwise or, then calculate worst-case uninit carry propagation.
-  Meta meta = Meta::BitwiseOr(src0.meta, src1.meta);
-  if (meta.shadow() != 0 && meta.shadow() != ~0ul) {
-    bool carry = carry0;
-    bool uninit = false;
-    for (uptr bit = 1; bit << 1; bit <<= 1) {
-      carry = carry + !!((src0.val | src0.meta.shadow()) & bit) +
-                  !!((src1.val | src1.meta.shadow()) & bit) >=
-              2;
-      uninit = carry &&
-               (uninit || ((src0.meta.shadow() | src1.meta.shadow()) & bit));
-      if (uninit)
-        meta.Set(bit << 1, meta.Simplest(Origin::Type::kAny, bit));
-    }
-  }
-  return Word{src0.val + src1.val + carry0, move(meta)};
-}
-}  // namespace
-
 const Operation OpAdd("Add",
                       [](OpCtx& ctx, const Word& src0, const Word& src1) {
-                        return AddCarry(src0, src1, false);
+                        return Word{src0.val + src1.val};
                       });
 
 const Operation OpAddOne(
     "AddOne",
     [](OpCtx& ctx, const Word& src0, const Word& src1) {
-      return AddCarry(src0, src1, true);
+      return Word{src0.val + src1.val + 1};
     },
     [](const Instr& instr, Instr::Flags& flags, uptr& val, uptr& computed,
        uptr res, uptr src0, uptr src1) {
@@ -172,33 +145,10 @@ const Operation OpAddOne(
           val |= kFlagAuxCarry;
     });
 
-namespace {
-Word SubBorrow(const Word& src0, const Word& src1, bool borrow0) {
-  // Start with bitwise or, then calculate worst-case uninit borrow
-  // propagation.
-  Meta meta = Meta::BitwiseOr(src0.meta, src1.meta);
-  if (meta.shadow() != 0 && meta.shadow() != ~0ul) {
-    bool borrow = borrow0;
-    bool uninit = false;
-    for (uptr bit = 1; bit << 1; bit <<= 1) {
-      // Assume for minuend uninits are 0s, while for subtrahend - 1s.
-      int minuend = (src0.meta.shadow() & bit) ? 0 : !!(src0.val & bit);
-      int subtrahend = borrow + !!((src1.val | src1.meta.shadow()) & bit);
-      borrow = minuend < subtrahend;
-      uninit = borrow &&
-               (uninit || ((src0.meta.shadow() | src1.meta.shadow()) & bit));
-      if (uninit)
-        meta.Set(bit << 1, meta.Simplest(Origin::Type::kAny, bit));
-    }
-  }
-  return Word{src0.val - src1.val - borrow0, move(meta)};
-}
-}  // namespace
-
 const Operation OpSub(
     "Sub",
     [](OpCtx& ctx, const Word& src0, const Word& src1) {
-      return SubBorrow(src0, src1, false);
+      return Word{src0.val - src1.val};
     },
     [](const Instr& instr, Instr::Flags& flags, uptr& val, uptr& computed,
        uptr res, uptr src0, uptr src1) {
@@ -217,7 +167,7 @@ const Operation OpSub(
 const Operation OpSubOne(
     "SubOne",
     [](OpCtx& ctx, const Word& src0, const Word& src1) {
-      return SubBorrow(src0, src1, true);
+      return Word{src0.val - src1.val - 1};
     },
     [](const Instr& instr, Instr::Flags& flags, uptr& val, uptr& computed,
        uptr res, uptr src0, uptr src1) {
@@ -274,19 +224,15 @@ void MultiplyFlags(const Instr& instr, Instr::Flags& flags, uptr& val,
 const Operation OpMultiply(
     "Multiply",
     [](OpCtx& ctx, const Word& src0, const Word& src1) {
-      // TODO(dvyukov): multiplication by a value with some number of 0 low bits
-      // can be done more precisely from the shadow point of view: by first
-      // shifting left and then multiplying. See MSan's handleMulByConstant
-      // function.
-      return Word{src0.val * src1.val, Meta::Blend(src0.meta, src1.meta)};
+      return Word{src0.val * src1.val};
     },
     MultiplyFlags<true, false>);
 
 const Operation OpMultiplySigned(
     "MultiplySigned",
     [](OpCtx& ctx, const Word& src0, const Word& src1) {
-      uptr res = MultiplySigned(ctx.instr(), src0.val, src1.val);
-      return Word{res, Meta::Blend(src0.meta, src1.meta)};
+      return Word{
+          static_cast<uptr>(MultiplySigned(ctx.instr(), src0.val, src1.val))};
     },
     MultiplyFlags<true, true>);
 
@@ -295,7 +241,7 @@ const Operation OpMultiplyHigh(
     [](OpCtx& ctx, const Word& src0, const Word& src1) {
       uptr res =
           (u128{src0.val} * u128{src1.val}) >> Bits(ctx.instr().src(0)->size());
-      return Word{res, Meta::Blend(src0.meta, src1.meta)};
+      return Word{res};
     },
     MultiplyFlags<false, false>);
 
@@ -304,7 +250,7 @@ const Operation OpMultiplyHighSigned(
     [](OpCtx& ctx, const Word& src0, const Word& src1) {
       uptr res = MultiplySigned(ctx.instr(), src0.val, src1.val) >>
                  Bits(ctx.instr().src(0)->size());
-      return Word{res, Meta::Blend(src0.meta, src1.meta)};
+      return Word{res};
     },
     MultiplyFlags<false, true>);
 
@@ -353,8 +299,7 @@ Word Divide(OpCtx& ctx, const Word& src0, const Word& src1, const Word& src2) {
   }
   if (overflow)
     return ctx.RaiseException();
-  Meta meta = Meta::Blend(Meta::Blend(src0.meta, src1.meta), src2.meta);
-  return Word{static_cast<uptr>(quotient), move(meta)};
+  return Word{static_cast<uptr>(quotient)};
 }
 
 template <bool unsign>
@@ -367,8 +312,7 @@ Word Remainder(OpCtx& ctx, const Word& src0, const Word& src1,
     remainder = divisible % src2.val;
   else
     remainder = static_cast<s128>(divisible) % static_cast<s128>(divisor);
-  Meta meta = Meta::Blend(Meta::Blend(src0.meta, src1.meta), src2.meta);
-  return Word{remainder, meta};
+  return Word{remainder};
 }
 }  // namespace
 
@@ -378,28 +322,17 @@ const Operation OpDivideSigned("DivideSigned", Divide<false>);
 const Operation OpRemainderSigned("RemainderSigned", Remainder<false>);
 
 const Operation OpOr("Or", [](OpCtx& ctx, const Word& src0, const Word& src1) {
-  return Word{src0.val | src1.val,
-              Meta::BitwiseOr(src0.meta, src1.meta)
-                  .Reset(~((src0.meta.shadow() & src1.meta.shadow()) |
-                           (~src0.val & src1.meta.shadow()) |
-                           (~src1.val & src0.meta.shadow())))};
+  return Word{src0.val | src1.val};
 });
 
 const Operation OpXor("Xor", [](OpCtx& ctx, const Word& src0,
                                 const Word& src1) {
-  // Special case: need to produce an untainted value in this case.
-  if (ctx.instr().src(0)->Equals<RegArg>(*ctx.instr().src(1)))
-    return Word{};
-  return Word{src0.val ^ src1.val, Meta::BitwiseOr(src0.meta, src1.meta)};
+  return Word{src0.val ^ src1.val};
 });
 
 const Operation OpAnd("And", [](OpCtx& ctx, const Word& src0,
                                 const Word& src1) {
-  return Word{src0.val & src1.val,
-              Meta::BitwiseOr(src0.meta, src1.meta)
-                  .Reset(~((src0.meta.shadow() & src1.meta.shadow()) |
-                           (src0.val & src1.meta.shadow()) |
-                           (src1.val & src0.meta.shadow())))};
+  return Word{src0.val & src1.val};
 });
 
 uptr ShiftVal(OpRef op, uptr val, uptr n) {
@@ -423,10 +356,7 @@ template <OpRef op>
 Word ShiftOp(OpCtx& ctx, const Word& src0, const Word& src1) {
   uptr size = Bits(ctx.instr().src(0)->size());
   Word n = OpAnd(src1, size == kWordBits ? kWordBits - 1 : 31);
-  uptr res = ShiftVal(op, src0.val, n.val);
-  if (n.meta)
-    return Word{res, Meta(n.meta.Simplest(Origin::Type::kAny))};
-  return Word{res, Meta::Shift(op, src0.meta, n.val)};
+  return Word{ShiftVal(op, src0.val, n.val)};
 }
 
 template <OpRef op>
@@ -469,7 +399,7 @@ void ShiftFlags(const Instr& instr, Instr::Flags& flags, uptr& val,
 }
 
 Word ShiftWord(OpRef op, Word val, uptr n) {
-  return Word{ShiftVal(op, val.val, n), Meta::Shift(op, val.meta, n)};
+  return Word{ShiftVal(op, val.val, n)};
 }
 }  // namespace
 
@@ -566,10 +496,7 @@ Word RotateOp(OpCtx& ctx, const Word& src0, const Word& src1) {
   Word n = OpAnd(src1, size == kWordBits ? kWordBits - 1 : 31);
   if (op == OpRotateLeft)
     n = OpSub(size, n);
-  Meta res = Meta::RotateRight(src0.meta, n.val, size);
-  if (!res && n.meta)
-    res = Meta::Blend(n.meta);
-  return Word{RotateRightVal(src0.val, n.val, size), res};
+  return Word{RotateRightVal(src0.val, n.val, size)};
 }
 
 template <OpRef op>
@@ -612,7 +539,6 @@ const Operation OpRotateLeft("RotateLeft", RotateOp<OpRotateLeft>,
 
 const Operation OpSignExtend("SignExtend", [](OpCtx& ctx, const Word& src0,
                                               const Word& src1) {
-  SAN_WARN(src1.meta);
   uptr res = 0;
   switch (src1.val) {
   case 8:
@@ -629,15 +555,7 @@ const Operation OpSignExtend("SignExtend", [](OpCtx& ctx, const Word& src0,
   default:
     SAN_BUG("bad bitsize: %zu", src1.val);
   }
-  Meta m = src0.meta;
-  uptr sign_bit = SignBit(BitSize(src1.val));
-  // Select sign bit and if it's tainted, mark top bits with its origin.
-  uptr top = ~Bitmask(BitSize(src1.val));
-  if (src0.meta.shadow() & sign_bit)
-    m.Set(top, src0.meta.Simplest(Origin::Type::kAny, sign_bit));
-  else
-    m.Reset(top);
-  return Word{res, m};
+  return Word{res};
 });
 
 const Operation OpBroadcast("Broadcast", [](OpCtx& ctx, const Word& src) {
@@ -656,8 +574,7 @@ const Operation OpBroadcast("Broadcast", [](OpCtx& ctx, const Word& src) {
 
 const Operation OpCompareEQ("CompareEQ", [](OpCtx& ctx, const Word& src0,
                                             const Word& src1) {
-  return Word{src0.val == src1.val ? ~0ul : 0,
-              Meta::BitwiseOr(src0.meta, src1.meta)};
+  return Word{src0.val == src1.val ? ~0ul : 0};
 });
 
 const Operation OpMoveMask("MoveMask", [](OpCtx& ctx, const Word& src) {
@@ -678,11 +595,7 @@ const Operation OpCountTrailingZeros(
         val >>= 1;
         res++;
       }
-      // Set the whole result to the simplest origin of the bits we scanned.
-      Meta meta = src.meta;
-      if (res < kWordBits - 1)
-        meta.Reset(~Bitmask(BitSize(res + 1)));
-      return Word{res, Meta::Blend(meta)};
+      return Word{res};
     },
     [](const Instr& instr, Instr::Flags& flags, uptr& val, uptr& computed,
        uptr res, uptr src) {
@@ -692,13 +605,12 @@ const Operation OpCountTrailingZeros(
     });
 
 const Operation OpReverseBits("ReverseBits", [](OpCtx& ctx, const Word& src) {
-  return Word{ReverseBitsVal(src.val), Meta::ReverseBits(src.meta)};
+  return Word{ReverseBitsVal(src.val)};
 });
 
 const Operation OpPopulationCount("PopulationCount", [](OpCtx& ctx,
                                                         const Word& src) {
-  return Word{static_cast<uptr>(__builtin_popcountll(src.val)),
-              Meta::Blend(src.meta)};
+  return Word{static_cast<uptr>(__builtin_popcountll(src.val))};
 });
 
 namespace {
@@ -763,7 +675,7 @@ const Operation OpConvertIntToFloat("ConvertIntToFloat", [](OpCtx& ctx,
     res = bit_cast<u32>(static_cast<float>(static_cast<sptr>(src.val)));
   else
     res = bit_cast<uptr>(static_cast<double>(static_cast<sptr>(src.val)));
-  return Word{res, Meta::Blend(src.meta)};
+  return Word{res};
 });
 
 const Operation OpConvertFloatToInt("ConvertFloatToInt", [](OpCtx& ctx,
@@ -771,7 +683,6 @@ const Operation OpConvertFloatToInt("ConvertFloatToInt", [](OpCtx& ctx,
                                                             const Word& trunc) {
   double val = ToFloat(src.val, ctx.instr().src(0)->size());
   if (ClassifyFloat(val) == FP_NAN)
-    // TODO(dvyukov): what should we do if inputs were uninit?
     return ctx.RaiseException();
   sptr min_val = 0, max_val = 0;
   if (ctx.instr().dst()->size() == ByteSize(4))
@@ -792,7 +703,7 @@ const Operation OpConvertFloatToInt("ConvertFloatToInt", [](OpCtx& ctx,
 #else
     res = static_cast<uptr>(val);
 #endif
-  return Word{res, Meta::Blend(src.meta)};
+  return Word{res};
 });
 
 const Operation OpConvertFloatToFloat(
@@ -806,7 +717,7 @@ const Operation OpConvertFloatToFloat(
         res =
             bit_cast<uptr>(double{bit_cast<float>(static_cast<u32>(src.val))});
       }
-      return Word{res, Meta::Blend(src.meta)};
+      return Word{res};
     });
 
 const Operation OpAddFloat(
@@ -814,8 +725,7 @@ const Operation OpAddFloat(
     [](OpCtx& ctx, const Word& src0, const Word& src1) {
       auto size = ctx.instr().size();
       return Word{
-          FromFloat(ToFloat(src0.val, size) + ToFloat(src1.val, size), size),
-          Meta::Blend(src0.meta, src1.meta)};
+          FromFloat(ToFloat(src0.val, size) + ToFloat(src1.val, size), size)};
     },
     FloatFlags);
 
@@ -824,8 +734,7 @@ const Operation OpSubFloat(
     [](OpCtx& ctx, const Word& src0, const Word& src1) {
       auto size = ctx.instr().size();
       return Word{
-          FromFloat(ToFloat(src0.val, size) - ToFloat(src1.val, size), size),
-          Meta::Blend(src0.meta, src1.meta)};
+          FromFloat(ToFloat(src0.val, size) - ToFloat(src1.val, size), size)};
     },
     FloatFlags);
 
@@ -834,16 +743,14 @@ const Operation OpMultiplyFloat("MultiplyFloat", [](OpCtx& ctx,
                                                     const Word& src1) {
   auto size = ctx.instr().size();
   return Word{
-      FromFloat(ToFloat(src0.val, size) * ToFloat(src1.val, size), size),
-      Meta::Blend(src0.meta, src1.meta)};
+      FromFloat(ToFloat(src0.val, size) * ToFloat(src1.val, size), size)};
 });
 
 const Operation OpDivideFloat("DivideFloat", [](OpCtx& ctx, const Word& src0,
                                                 const Word& src1) {
   auto size = ctx.instr().size();
   return Word{
-      FromFloat(ToFloat(src0.val, size) / ToFloat(src1.val, size), size),
-      Meta::Blend(src0.meta, src1.meta)};
+      FromFloat(ToFloat(src0.val, size) / ToFloat(src1.val, size), size)};
 });
 
 const Operation OpZeroVectorRegisters(
@@ -876,7 +783,7 @@ const Operation OpCRC32("CRC32", [](OpCtx& ctx, const Word& src0,
   default:
     SAN_WARN(1, "unsupported crc32 operand size: %zu", size_bytes);
   }
-  return Word{res, Meta::Blend(src0.meta, src1.meta)};
+  return Word{res};
 });
 
 }  // namespace gwpsan

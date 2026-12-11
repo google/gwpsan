@@ -29,7 +29,6 @@
 #include "gwpsan/core/breakpoint.h"
 #include "gwpsan/core/context.h"
 #include "gwpsan/core/flags.h"
-#include "gwpsan/core/meta.h"
 #include "gwpsan/core/report.h"
 #include "gwpsan/core/semantic_metadata.h"
 #include "gwpsan/unified/tool.h"

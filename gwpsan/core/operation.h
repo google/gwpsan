@@ -16,10 +16,9 @@
 #define GWPSAN_CORE_OPERATION_H_
 
 #include "gwpsan/base/common.h"
+#include "gwpsan/core/arch.h"
 #include "gwpsan/core/core_fwd.h"
 #include "gwpsan/core/instruction.h"
-#include "gwpsan/core/meta.h"
-#include "gwpsan/core/origin.h"
 
 namespace gwpsan SAN_LOCAL {
 
@@ -127,10 +126,8 @@ class Operation final {
   // 'res', 'src0' and 'src1' are the instruction execution result and source
   // arguments.
   // Returns the computed flags denoted by flags.compute.
-  // On return 'untainted' contains computed flags that are untainted even
-  // if 'res' is tainted.
-  uptr ComputeFlags(const Instr& instr, Instr::Flags& flags, uptr& untainted,
-                    const Word& res, const OpArgs& src) const;
+  uptr ComputeFlags(const Instr& instr, Instr::Flags& flags, const Word& res,
+                    const OpArgs& src) const;
 
   bool operator==(const Operation& other) const {
     // Operations are only used as unique global non-copyable instances.

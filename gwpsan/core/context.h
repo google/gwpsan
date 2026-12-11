@@ -23,13 +23,11 @@
 #include "gwpsan/core/arch.h"
 #include "gwpsan/core/core_fwd.h"
 #include "gwpsan/core/instruction.h"
-#include "gwpsan/core/meta.h"
-#include "gwpsan/core/origin.h"
 #include "gwpsan/core/regset.h"
 
 namespace gwpsan SAN_LOCAL {
 
-// CPU context (mainly registers + meta information).
+// CPU context (mainly registers).
 class CPUContext {
  public:
   CPUContext() = default;
@@ -60,9 +58,6 @@ class CPUContext {
   // Initialize from the real context parts of this context that we don't
   // emulate
   void InitUnemulated(const CPUContext& real);
-
-  // Returns true if any registers contain tainted values.
-  bool Tainted() const;
 
   // Setup the context to call function fn with the provided arg on the given
   // stack/stack_size and return the the function return_to.
@@ -107,7 +102,6 @@ class CPUContext {
   ucontext_t* uctx_ = nullptr;
   Array<Word, kRegCount> regs_ = {};
   RegSet undefined_regs_;     // see Instr::undef_
-  RegSet uninit_regs_;        // see Instr::uninit_
   uptr undefined_flags_ = 0;  // these bits in the kFLAGS register are undefined
 
   bool Execute(Env& env, const Instr& instr);
@@ -115,9 +109,8 @@ class CPUContext {
   Word ExecuteOp(Env& env, const Instr& instr, const OpArgs& src);
   Word ExecuteIndexRegister(Env& env, const Instr& instr, const OpArgs& src);
   void ExecuteZeroVectorRegisters(const OpArgs& src);
-  void UpdateFlags(Env& env, const Instr& instr, const Word& res,
-                   const OpArgs& src);
-  bool EvalPredicate(Env& env, const Instr::Predicate& pred) const;
+  void UpdateFlags(const Instr& instr, const Word& res, const OpArgs& src);
+  bool EvalPredicate(const Instr::Predicate& pred) const;
   void SetupCallArch(uptr return_to);
 };
 

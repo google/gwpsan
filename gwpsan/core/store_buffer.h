@@ -18,7 +18,7 @@
 #include "gwpsan/base/array.h"
 #include "gwpsan/base/common.h"
 #include "gwpsan/base/units.h"
-#include "gwpsan/core/meta.h"
+#include "gwpsan/core/arch.h"
 
 namespace gwpsan SAN_LOCAL {
 

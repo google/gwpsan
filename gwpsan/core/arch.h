@@ -15,7 +15,12 @@
 #ifndef GWPSAN_CORE_ARCH_H_
 #define GWPSAN_CORE_ARCH_H_
 
+#include "gwpsan/base/array.h"
 #include "gwpsan/base/common.h"
+#include "gwpsan/base/log.h"
+#include "gwpsan/base/optional.h"
+#include "gwpsan/base/span.h"
+#include "gwpsan/base/units.h"
 
 namespace gwpsan SAN_LOCAL {
 
@@ -178,6 +183,41 @@ constexpr bool IsAVX512Reg(int reg) {
   return false;
 #endif
 }
+
+// Word contains the value for a single word in a register or in memory.
+struct Word {
+  uptr val = 0;
+
+  Word(uptr val = 0)
+      : val(val) {}
+};
+
+inline constexpr uptr kMaxInstrArgs = 3;
+using OpArgs = Array<Word, kMaxInstrArgs>;
+
+// MemAccess describes one memory access.
+struct MemAccess {
+  uptr pc = 0;
+  Addr addr;
+  ByteSize size;
+  Word val;
+  // Both is_read and is_write can be set for RMW operations.
+  bool is_read = false;
+  bool is_write = false;
+  // For reads means that the read value is used (e.g. passed to syscall).
+  bool is_use = false;
+  Optional<bool> is_atomic;  // unset if we don't know yet
+
+  LogBuf ToString() const;
+  const char* TypeAsString() const;
+  bool operator==(const MemAccess& other) const;
+};
+
+// MergeAccesses merges a set of memory accesses into an equivalent,
+// but smaller set by combining accesses to the same and adjacent locations.
+// The accesses are assumed to be produced by a single instruction (same pc).
+// Merging is done in-line and the resulting span is returned.
+Span<MemAccess> MergeAccesses(Span<MemAccess> a);
 
 }  // namespace gwpsan SAN_LOCAL
 

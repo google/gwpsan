@@ -10,9 +10,8 @@ Machine code is decoded into abstract ISA instructions (`Instr` class in
 `instruction.h`) by `InstrDecoder::Decode` method using
 [DynamoRIO](https://dynamorio.org/) framework. Abstract instructions are
 executed/emulated by `CPUContext::Execute`. `CPUContext` class holds machine
-context (registers) along with meta information (taint bits/origins). `Env`
-class abstracts machine memory (e.g. can do actual stores to memory, or discard
-stores) and stores meta information for values in memory.
+context (registers). `Env` class abstracts machine memory (e.g. can do actual
+stores to memory, or discard stores).
 
 ### Unified Tool
 

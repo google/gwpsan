@@ -32,7 +32,6 @@
 #include "gwpsan/core/context.h"
 #include "gwpsan/core/decode.h"
 #include "gwpsan/core/env.h"
-#include "gwpsan/core/meta.h"
 
 namespace gwpsan {
 namespace {
@@ -52,7 +51,7 @@ struct MemAccessCallback final : Env::Callback {
     return {val};
   }
 
-  void Store(Addr addr, ByteSize size, const Word& val) override {
+  void Store(Addr addr, ByteSize size, const Word& val, bool undef) override {
     addr_ = addr;
   }
 };

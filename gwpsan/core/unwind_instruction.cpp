@@ -28,7 +28,6 @@
 #include "gwpsan/core/decode.h"
 #include "gwpsan/core/env.h"
 #include "gwpsan/core/instruction.h"
-#include "gwpsan/core/meta.h"
 #include "gwpsan/core/operation.h"
 
 namespace gwpsan {
@@ -54,7 +53,7 @@ class CheckingEnv final : public Env::Callback {
     return {val};
   }
 
-  void Store(Addr addr, ByteSize size, const Word& val) override {
+  void Store(Addr addr, ByteSize size, const Word& val, bool undef) override {
     Access(addr, size, true);
   }
 

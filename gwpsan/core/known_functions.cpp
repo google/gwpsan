@@ -27,7 +27,6 @@
 #include "gwpsan/base/units.h"
 #include "gwpsan/core/arch.h"
 #include "gwpsan/core/context.h"
-#include "gwpsan/core/meta.h"
 
 namespace gwpsan {
 

@@ -327,12 +327,6 @@ void X86Decoder::DecodeArch() {
   case OP_call:
     Emit(OpMove, dst(1), NewImmArg(NextPC()));
     Emit(OpSub, dst(0), src(1), NewImmArg(sizeof(uptr)));
-    // We used to mark registers that are not used to pass arguments as uninit
-    // here and unmark callee-saved registers on RET. Potentially it can find
-    // some compiler/asm bugs. However, it turned out to be problematic
-    // w/o precise compiler meta information because of functions with custom
-    // calling convention (e.g. some functions in VDSO, some tls-related
-    // functions, some asan callbacks).
     Emit(OpMove, NewRegArg(kPC), src(0));
     break;
   case OP_ret:
@@ -604,11 +598,6 @@ void X86Decoder::DecodeArch() {
     // Need to use temp flags so that we don't execute both OpAddOne and OpAdd.
     auto pred = Instr::Predicate{.set = kFlagCarry, .temp = true};
     Emit(OpMove, NewRegArg(kTEMPFLAGS), NewRegArg(kFLAGS));
-    // TODO(dvyukov): This does not model meta info precisely.
-    // If kFlagCarry is uninit, then we will either report use of uninit
-    // or mark the whole result as uninit, while in reality only some low
-    // bits are uninit. It's unclear how to handle this w/o 3-operand
-    // instructions or special casing the operation.
     const auto flags = op == OP_adc ? kFlagsArith : Instr::Flags{kFlagCarry};
     Emit(OpAddOne, dst(0), src(1), src(0)).Set(pred).Set(flags);
     Emit(OpAdd, dst(0), src(1), src(0)).Set(pred.Inverted()).Set(flags);
@@ -670,8 +659,7 @@ void X86Decoder::DecodeArch() {
     Emit(OpMove, div, src(0));
     auto* tmp = NewRegArg(kTEMP0, dst(1)->size());
     Emit(op == OP_div ? OpDivide : OpDivideSigned, tmp, dst(1), dst(0), div)
-        .SetUndef(kFLAGS)
-        .SetUninit(kFLAGS);
+        .SetUndef(kFLAGS);
     Emit(op == OP_div ? OpRemainder : OpRemainderSigned, dst(0), dst(1), dst(0),
          div);
     Emit(OpMove, dst(1), tmp);
@@ -731,7 +719,6 @@ void X86Decoder::DecodeArch() {
       const RegSet undef = RegSet{kFLAGS, dst_reg ? dst_reg->reg() : kFLAGS};
       Emit(OpMove, dst(0), NewRegArg(kUNDEF))
           .SetUndef(undef)
-          .SetUninit(undef)
           .Set(pred.Inverted());
     }
     const auto& opcode = op == OP_shld ? OpShiftLeftDouble : OpShiftRightDouble;
@@ -821,7 +808,6 @@ void X86Decoder::DecodeArch() {
       Emit(OpSub, dst(0), NewImmArg(kWordBits - 1), tmp);
     // kFlagCarry is set if source arg is 0, then we set kFlagZero and mark
     // result register as undefined. Otherwise reset kFlagZero.
-    // TODO(dvyukov): if the result is tainted, kFlagZero should be tainted.
     uptr undef =
         kFlagCarry | kFlagSign | kFlagOverflow | kFlagAuxCarry | kFlagParity;
     Emit()
@@ -830,8 +816,7 @@ void X86Decoder::DecodeArch() {
     Emit()
         .Set(Instr::Predicate{.set = kFlagCarry, .temp = true})
         .Set(Instr::Flags{.set = kFlagZero, .undefined = undef})
-        .SetUndef(dyn_cast<RegArg>(dst(0))->reg())
-        .SetUninit(dyn_cast<RegArg>(dst(0))->reg());
+        .SetUndef(dyn_cast<RegArg>(dst(0))->reg());
     break;
   }
   case OP_tzcnt:
@@ -839,7 +824,6 @@ void X86Decoder::DecodeArch() {
         .Set(Instr::Flags{.compute = kFlagZero | kFlagCarry,
                           .undefined = kFlagOverflow | kFlagAuxCarry |
                                        kFlagParity | kFlagSign});
-    // TODO(dvyukov): if the result was tainted, it should remain tainted.
     if (src(0)->size() != kPtrSize)
       Emit(OpMove, dst(0), NewImmArg(Bits(src(0)->size())))
           .Set(Instr::Predicate{.set = kFlagCarry});
@@ -853,7 +837,6 @@ void X86Decoder::DecodeArch() {
         .Set(Instr::Flags{.compute = kFlagZero | kFlagCarry,
                           .undefined = kFlagOverflow | kFlagAuxCarry |
                                        kFlagParity | kFlagSign});
-    // TODO(dvyukov): if the result was tainted, it should remain tainted.
     if (src(0)->size() != kPtrSize)
       Emit(OpMove, dst(0), NewImmArg(Bits(src(0)->size())))
           .Set(Instr::Predicate{.set = kFlagCarry});
@@ -1643,10 +1626,10 @@ void X86Decoder::DecodeArch() {
     Emit(OpAnd, NewRegArg(kR11), NewRegArg(kFLAGS), NewImmArg(~0x10000));
     Emit(OpMove, NewRegArg(kRCX), NewImmArg(NextPC()));
     // Return ENOSYS from the syscall in case we emulate only.
-    Emit(OpMove, NewRegArg(kRAX), NewImmArg(-38)).SetUses(kRAX);
+    Emit(OpMove, NewRegArg(kRAX), NewImmArg(-38));
     break;
   case OP_cpuid:
-    Emit().SetUses(kRAX).SetUndef(kRAX, kRBX, kRCX, kRDX);
+    Emit().SetUndef(kRAX, kRBX, kRCX, kRDX);
     break;
   case OP_xsavec32:
   case OP_xsavec64:
@@ -1655,7 +1638,6 @@ void X86Decoder::DecodeArch() {
     // address for now.
     dst(0)->set_required_alignment(ByteSize(64));
     NoteMemoryAccess(dst(0));
-    Emit().SetUses(kRAX, kRDX);
     break;
   case OP_xrstor32:
   case OP_xrstor64:
@@ -1663,7 +1645,7 @@ void X86Decoder::DecodeArch() {
     // For now just mark the affected registers as undefined.
     src(0)->set_required_alignment(ByteSize(64));
     NoteMemoryAccess(src(0));
-    Emit().SetUses(kRAX, kRDX).SetUndef(RegSet().AddRange(kXMM0, kXMMLAST));
+    Emit().SetUndef(RegSet().AddRange(kXMM0, kXMMLAST));
     break;
   case OP_prefetch:
   case OP_prefetchw:

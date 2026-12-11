@@ -25,8 +25,8 @@
 #include "gtest/gtest.h"
 #include "gwpsan/base/common.h"
 #include "gwpsan/base/units.h"
+#include "gwpsan/core/arch.h"
 #include "gwpsan/core/flags.h"
-#include "gwpsan/core/meta.h"
 
 namespace gwpsan {
 std::atomic<int> data_races;

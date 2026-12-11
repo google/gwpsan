@@ -16,9 +16,9 @@
 
 #include <signal.h>
 #include <spawn.h>
-#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <array>
@@ -71,6 +71,8 @@ class BreakpointTest : public testing::Test,
           return;
         }
         EXPECT_NE(expected_bp_, nullptr);
+        if (!expected_bp_)
+          return;
         const auto minfo = Breakpoint::ExtractMatchInfo(SIGTRAP, siginfo);
         EXPECT_TRUE(expected_bp_->Match(minfo));
         EXPECT_EQ(expected_bp_->bpinfo(), expected_);
@@ -196,10 +198,12 @@ TEST_F(BreakpointTest, Code) {
 
 TEST_F(BreakpointTest, NoKernel) {
   ASSERT_TRUE(bps_[0].Init(0));
-  struct stat buf;
+  struct kernel_timespec tp;
   ASSERT_TRUE(!!bps_[0].Enable(
-      {Breakpoint::Type::kReadWrite, &buf.st_mode, Sizeof(buf.st_mode)}));
-  ASSERT_EQ(0, stat("/dev/null", &buf));
+      {Breakpoint::Type::kReadWrite, &tp.tv_sec, Sizeof(tp.tv_sec)}));
+  // Use a raw syscall so libc wrappers or interceptors cannot touch `tp` in
+  // userspace.
+  ASSERT_TRUE(!!sys_clock_gettime(CLOCK_MONOTONIC, &tp));
   bps_[0].Close();
 }
 
@@ -209,12 +213,12 @@ TEST_F(BreakpointTest, Kernel) {
   if (!Breakpoint::KernelSupported())
     GTEST_SKIP() << "perf_event_open does not support kernel";
   ASSERT_TRUE(bps_[1].Init(Breakpoint::kModeEnableKernel));
-  struct stat buf;
+  struct kernel_timespec tp;
   ASSERT_TRUE(!!bps_[1].Enable(
-      {Breakpoint::Type::kReadWrite, &buf.st_mode, Sizeof(buf.st_mode)}));
+      {Breakpoint::Type::kReadWrite, &tp.tv_sec, Sizeof(tp.tv_sec)}));
   Expect(&bps_[1],
-         {Breakpoint::Type::kReadWrite, &buf.st_mode, Sizeof(buf.st_mode)});
-  ASSERT_EQ(0, stat("/dev/null", &buf));
+         {Breakpoint::Type::kReadWrite, &tp.tv_sec, Sizeof(tp.tv_sec)});
+  ASSERT_TRUE(!!sys_clock_gettime(CLOCK_MONOTONIC, &tp));
   bps_[1].Close();
 }
 

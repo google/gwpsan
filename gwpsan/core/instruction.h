@@ -22,8 +22,6 @@
 #include "gwpsan/base/units.h"
 #include "gwpsan/core/arch.h"
 #include "gwpsan/core/core_fwd.h"
-#include "gwpsan/core/meta.h"
-#include "gwpsan/core/origin.h"
 #include "gwpsan/core/regset.h"
 
 namespace gwpsan SAN_LOCAL {
@@ -35,7 +33,8 @@ class Arg : public TypeId {
   bool operator==(const Arg&) const = default;
 
   Word Eval(Env& env, const CPUContext& ctx) const;
-  void Store(Env& env, CPUContext& ctx, const Word& val) const;
+  void Store(Env& env, CPUContext& ctx, const Word& val,
+             bool undef = false) const;
 
   BitSize size() const {
     return size_;
@@ -96,7 +95,8 @@ class Arg : public TypeId {
   ByteSize required_alignment_;
 
   virtual Word EvalImpl(Env& env, const CPUContext& ctx) const = 0;
-  virtual void StoreImpl(Env& env, CPUContext& ctx, Word val) const = 0;
+  virtual void StoreImpl(Env& env, CPUContext& ctx, Word val,
+                         bool undef) const = 0;
   virtual bool CanVectorize() const = 0;
   virtual bool IsValidImpl(bool is_dst) const = 0;
   virtual LogBuf DumpImpl() const = 0;
@@ -119,7 +119,8 @@ class ImmArg : public Arg {
   const uptr val_;
 
   Word EvalImpl(Env& env, const CPUContext& ctx) const override;
-  void StoreImpl(Env& env, CPUContext& ctx, Word val) const override;
+  void StoreImpl(Env& env, CPUContext& ctx, Word val,
+                 bool undef) const override;
   bool CanVectorize() const override;
   Arg* AdvanceBy(BitSize bits) override;
   bool IsValidImpl(bool is_dst) const override;
@@ -166,7 +167,8 @@ class RegArg : public Arg {
   bool keep_rest_;
 
   Word EvalImpl(Env& env, const CPUContext& ctx) const override;
-  void StoreImpl(Env& env, CPUContext& ctx, Word val) const override;
+  void StoreImpl(Env& env, CPUContext& ctx, Word val,
+                 bool undef) const override;
   bool CanVectorize() const override;
   bool IsValidImpl(bool is_dst) const override;
   LogBuf DumpImpl() const override;
@@ -220,7 +222,8 @@ class MemArg : public Arg {
   bool address_arg_ = false;
 
   Word EvalImpl(Env& env, const CPUContext& ctx) const override;
-  void StoreImpl(Env& env, CPUContext& ctx, Word val) const override;
+  void StoreImpl(Env& env, CPUContext& ctx, Word val,
+                 bool undef) const override;
   Word EvalAddr(const CPUContext& ctx) const;
   bool CheckAlignment(Env& env, const Word& addr) const;
   bool CanVectorize() const override;
@@ -379,38 +382,8 @@ class Instr {
     return *this;
   }
 
-  template <typename... Args>
-  Instr& SetUninit(Args&&... args) {
-    uninit_ = RegSet(args...);
-    return *this;
-  }
-
-  template <typename... Args>
-  Instr& SetInit(Args&&... args) {
-    init_ = RegSet(args...);
-    return *this;
-  }
-
-  template <typename... Args>
-  Instr& SetUses(Args&&... args) {
-    uses_ = RegSet(args...);
-    return *this;
-  }
-
   const RegSet& undef() const {
     return undef_;
-  }
-
-  const RegSet& uninit() const {
-    return uninit_;
-  }
-
-  const RegSet& init() const {
-    return init_;
-  }
-
-  const RegSet& uses() const {
-    return uses_;
   }
 
   LogBuf Dump() const;
@@ -424,22 +397,8 @@ class Instr {
   Predicate pred_;
   BitSize vector_size_;
 
-  // The following RegSet's capture implicit effects and assumptions of the
-  // instruction that are not captured by source/destination arguments.
   // Undefined/implementation-defined register results.
   RegSet undef_;
-  // Uninitialized register results (using these later is a bug).
-  // Note: we can have all combinations of undef/uninit.
-  // undef && !uninit is RDTSC result (we don't know it, but using it is OK).
-  // !undef && uninit is callee-saved registers on CALL (we know their values,
-  //     but using them within the function is not OK).
-  // undef && uninit is BSF result on 0 input (we don't know it and it's not
-  //     OK to use it).
-  RegSet uninit_;
-  // These are initialized by the instruction.
-  RegSet init_;
-  // These must be initialized when instruction starts (or it's a bug).
-  RegSet uses_;
 };
 
 // InstrSequence represents a sequence of abstract instructions decoded

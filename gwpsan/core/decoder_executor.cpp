@@ -35,7 +35,6 @@
 #include "gwpsan/core/context.h"
 #include "gwpsan/core/decode.h"
 #include "gwpsan/core/env.h"
-#include "gwpsan/core/meta.h"
 #include "gwpsan/core/unwind_instruction.h"
 
 namespace gwpsan {
@@ -77,6 +76,7 @@ class RecordingCallback final : public Env::Callback {
     uptr size;
     Word val;
     bool write;
+    bool undef;
 
     bool executable() const {
       return addr < addr + size && addr >= InstructionExecutor::kDataAddr &&
@@ -111,12 +111,12 @@ class RecordingCallback final : public Env::Callback {
   bool syscall_ = false;
 
   Word Load(Addr addr, ByteSize size, uptr val) override {
-    accesses_.push_back({Bytes(addr), Bytes(size), {}, false});
+    accesses_.push_back({Bytes(addr), Bytes(size), {}, false, false});
     return {val};
   }
 
-  void Store(Addr addr, ByteSize size, const Word& val) override {
-    accesses_.push_back({Bytes(addr), Bytes(size), val, true});
+  void Store(Addr addr, ByteSize size, const Word& val, bool undef) override {
+    accesses_.push_back({Bytes(addr), Bytes(size), val, true, undef});
   }
 
   void Syscall(uptr nr, Span<MemAccess> accesses) override {
@@ -220,7 +220,7 @@ void InstructionExecutor::Execute(const Span<const u8>& code,
 
   // Emulate.
   RecordingCallback cb;
-  Env env(Env::kModeImmutable | Env::kUninitTracking, &cb);
+  Env env(Env::kModeImmutable, &cb);
   CPUContext ctx = start_ctx;
   ctx.InitUnemulated(init_ctx());
   ctx.set_reg(kPC, reinterpret_cast<uptr>(code_) + prologue.size());
@@ -229,19 +229,6 @@ void InstructionExecutor::Execute(const Span<const u8>& code,
     ReportInterceptor report_interceptor;
     ctx.Execute(env, dec);
     SAN_CHECK(report_interceptor.output().empty());
-  }
-
-  // Ensure that results with/without uninit tracking are equal.
-  // If there were non-executable accesses, the results may be unstable
-  // if we read some global counter/timer.
-  if (!cb.non_executable_access()) {
-    Env env(Env::kModeImmutable);
-    CPUContext ctx_nouninit = start_ctx;
-    ctx_nouninit.InitUnemulated(init_ctx());
-    ctx_nouninit.set_reg(kPC, reinterpret_cast<uptr>(code_) + prologue.size());
-    ctx_nouninit.Execute(env, dec);
-    SAN_CHECK(ctx_nouninit.Synchronize(ctx), "diff: %s",
-              &ctx.DumpDiff(ctx_nouninit));
   }
 
   // Execute the instruction for real.
@@ -283,9 +270,9 @@ void InstructionExecutor::Execute(const Span<const u8>& code,
           if (!access.write)
             continue;
           // Check the instruction stored the same value we predicted
-          // (unless the stored value is undef/uninit).
+          // (unless the stored value is undef).
           u8* const addr = reinterpret_cast<u8*>(access.addr);
-          if (!access.val.meta) {
+          if (!access.undef) {
             uptr stored = 0;
             SAN_CHECK_LE(access.size, sizeof(stored));
             memcpy(&stored, addr, access.size);
@@ -338,14 +325,6 @@ void InstructionExecutor::Execute(const Span<const u8>& code,
       if (!emulated_ctx.Synchronize(end_ctx))
         SAN_BUG("emulated and expected contexts differ: %s",
                 &emulated_ctx.DumpDiff(end_ctx));
-    }
-    // Check meta data values for all registers.
-    for (int i = 0; i < kRegCount; i++) {
-      uptr emulated = ctx.reg(static_cast<RegIdx>(i)).meta.shadow();
-      uptr expected = end_ctxp->reg(static_cast<RegIdx>(i)).meta.shadow();
-      if (emulated != expected)
-        SAN_BUG("%s meta differs: emulated=%zx expected=%zx", RegNames[i],
-                emulated, expected);
     }
   }
 

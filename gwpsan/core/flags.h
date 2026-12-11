@@ -32,7 +32,6 @@ struct Flags {
   bool halt_on_error = false;
   int& error_code;
   bool& abort_on_error;
-  bool origin_stacks = false;
   bool must_init = false;
   bool test_mode = false;
   const char* process_filter = nullptr;

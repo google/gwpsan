@@ -21,7 +21,6 @@
 #include "gwpsan/base/units.h"
 #include "gwpsan/core/arch.h"
 #include "gwpsan/core/core_fwd.h"
-#include "gwpsan/core/meta.h"
 
 namespace gwpsan {
 
@@ -35,21 +34,17 @@ Word Env::Load(Addr addr, ByteSize size) {
     if (!NonFailingLoad(addr, size, &val.val))
       Exception();
   }
-  if (cb_) {
+  if (cb_)
     val = cb_->Load(addr, size, val.val);
-    if (current_instruction_)
-      val.meta.Chain(current_instruction_);
-  }
-  SAN_LOG("load%zu 0x%zx->0x%zx[%zx]", *size, *addr, val.val,
-          val.meta.shadow());
+  SAN_LOG("load%zu 0x%zx->0x%zx", *size, *addr, val.val);
   return val;
 }
 
-void Env::Store(Addr addr, ByteSize size, const Word& val) {
-  SAN_LOG("store%zu 0x%zx<-0x%zx[%zx]", *size, *addr, val.val,
-          val.meta.shadow());
+void Env::Store(Addr addr, ByteSize size, const Word& val, bool undef) {
+  SAN_LOG("store%zu 0x%zx<-0x%zx%s", *size, *addr, val.val,
+          undef ? " (undef)" : "");
   if (cb_)
-    cb_->Store(addr, size, val);
+    cb_->Store(addr, size, val, undef);
   if (!(mode_ & kModeImmutable) && (!cb_ || cb_->FilterAccess(addr, size))) {
     if (!NonFailingStore(addr, size, &val.val))
       Exception();
@@ -67,12 +62,6 @@ void Env::Exception() {
   exception_raised_ = true;
   if (cb_)
     cb_->Exception();
-}
-
-void Env::ReportUninit(const CPUContext& ctx, const OriginChain* origin,
-                       RegIdx reg, uptr flags) {
-  if (cb_)
-    cb_->ReportUninit(ctx, origin, reg, flags);
 }
 
 }  // namespace gwpsan

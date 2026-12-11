@@ -20,9 +20,7 @@
 #include "gwpsan/core/arch.h"
 #include "gwpsan/core/context.h"
 #include "gwpsan/core/env.h"
-#include "gwpsan/core/meta.h"
 #include "gwpsan/core/operation.h"
-#include "gwpsan/core/origin.h"
 
 namespace gwpsan {
 
@@ -33,8 +31,8 @@ Word Arg::Eval(Env& env, const CPUContext& ctx) const {
   return OpAnd(val, Bitmask(size()));
 }
 
-void Arg::Store(Env& env, CPUContext& ctx, const Word& val) const {
-  StoreImpl(env, ctx, val);
+void Arg::Store(Env& env, CPUContext& ctx, const Word& val, bool undef) const {
+  StoreImpl(env, ctx, val, undef);
 }
 
 bool Arg::Vectorize(BitSize size) {
@@ -56,7 +54,7 @@ Word ImmArg::EvalImpl(Env& env, const CPUContext& ctx) const {
   return val_;
 }
 
-void ImmArg::StoreImpl(Env& env, CPUContext& ctx, Word val) const {
+void ImmArg::StoreImpl(Env& env, CPUContext& ctx, Word val, bool undef) const {
   SAN_BUG("storing into immidiate argument");
 }
 
@@ -79,27 +77,15 @@ LogBuf ImmArg::DumpImpl() const {
 }
 
 Word RegArg::EvalImpl(Env& env, const CPUContext& ctx) const {
-  if (reg_ == kUNDEF) {
-    if (env.uninit_tracking())
-      return {0, Meta(new UndefinedResultOrigin(ctx, kUNDEF))};
+  if (reg_ == kUNDEF)
     return {};
-  }
-  Word res = ctx.reg(reg_);
-  if (env.uninit_tracking())
-    res.meta.Chain(new RegLoadOrigin(reg_, res.val));
-  return ShiftRight(res, Bits(offset_));
+  return ShiftRight(ctx.reg(reg_), Bits(offset_));
 }
 
-void RegArg::StoreImpl(Env& env, CPUContext& ctx, Word val) const {
-  if (env.uninit_tracking())
-    val.meta.Chain(new RegStoreOrigin(reg_));
+void RegArg::StoreImpl(Env& env, CPUContext& ctx, Word val, bool undef) const {
   SAN_CHECK_NE(reg_, kUNDEF);
   if (reg_ == kRZ)
     return;
-  if (reg_ == kPC && env.uninit_tracking()) {
-    if (auto* origin = val.meta.Simplest(Origin::Type::kUninit))
-      env.ReportUninit(ctx, origin, kPC, 0);
-  }
   if (!keep_rest_ && (GWPSAN_ARM64 || size() >= ByteSize(4))) {
     ctx.set_reg(reg_, move(val));
     return;
@@ -159,23 +145,14 @@ Word MemArg::EvalImpl(Env& env, const CPUContext& ctx) const {
     return {};
   if (address_arg_)
     return addr;
-  Word res = env.Load(Addr(addr.val), size());
-  if (env.uninit_tracking()) {
-    bool tainted_addr = !res.meta && addr.meta;
-    if (tainted_addr)
-      res.meta = Meta::Blend(addr.meta);
-    res.meta.Chain(new MemLoadOrigin(addr.val, res.val, tainted_addr));
-  }
-  return res;
+  return env.Load(Addr(addr.val), size());
 }
 
-void MemArg::StoreImpl(Env& env, CPUContext& ctx, Word val) const {
+void MemArg::StoreImpl(Env& env, CPUContext& ctx, Word val, bool undef) const {
   Word addr = EvalAddr(ctx);
   if (!CheckAlignment(env, addr))
     return;
-  if (env.uninit_tracking())
-    val.meta.Chain(new MemStoreOrigin(addr.val));
-  env.Store(Addr(addr.val), size(), val);
+  env.Store(Addr(addr.val), size(), val, undef);
 }
 
 bool MemArg::CheckAlignment(Env& env, const Word& addr) const {
@@ -337,12 +314,6 @@ LogBuf Instr::Dump() const {
   buf.Append(" %s %s", &pred_.Dump(), &flags_.Dump());
   if (undef_)
     buf.Append(" undef:%s", &undef_.Dump());
-  if (uninit_)
-    buf.Append(" uninit:%s", &uninit_.Dump());
-  if (init_)
-    buf.Append(" init:%s", &init_.Dump());
-  if (uses_)
-    buf.Append(" uses:%s", &uses_.Dump());
   return buf;
 }
 

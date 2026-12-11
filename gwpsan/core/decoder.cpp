@@ -25,7 +25,6 @@
 #include "gwpsan/core/arch.h"
 #include "gwpsan/core/instruction.h"
 #include "gwpsan/core/operation.h"
-#include "gwpsan/core/origin.h"
 
 namespace gwpsan {
 
